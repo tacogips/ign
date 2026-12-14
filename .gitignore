@@ -57,6 +57,7 @@
 ## tmps
 **/tmp
 
+/.mise/
 mise.local.toml
 
 ## Riela runtime state

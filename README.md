@@ -446,7 +446,20 @@ The Homebrew formula is maintained in `tacogips/homebrew-tap` and installs the
 latest published GitHub Release artifact for the current platform.
 
 Source builds require Go 1.27.3 or newer, including the eMudhra certificate
-verification mitigation. Development and CI select the patched 1.27.3 release.
+verification mitigation. Development and CI use the Go version in `mise.toml`.
+
+### Development
+
+```bash
+mise install
+mise run build
+mise run vet
+mise run test
+mise run verify:lean
+```
+
+The Lean task checks `verification/Smoke.lean` by default. Pass a proof file
+as an argument to check another file. Project caches live under `.mise/`.
 
 ## License
 

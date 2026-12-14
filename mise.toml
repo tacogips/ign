@@ -1,5 +1,21 @@
 min_version = "2026.8.3"
 
+[vars]
+# Template authors use the repository's .mise directory. Generated projects use their own.
+project_tool_cache = '''
+{%- if [config_root, "ign-template.json"] | join_path is exists -%}
+{{ config_root | dirname }}/.mise/templates/{{ config_root | basename }}/cache
+{%- else -%}
+{{ config_root }}/.mise/cache
+{%- endif -%}
+'''
+
+[env]
+GOCACHE = "{{ vars.project_tool_cache }}/go-build"
+GOMODCACHE = "{{ vars.project_tool_cache }}/go-mod"
+GOLANGCI_LINT_CACHE = "{{ vars.project_tool_cache }}/golangci-lint"
+PRE_COMMIT_HOME = "{{ vars.project_tool_cache }}/pre-commit"
+
 [[hooks.enter]]
 shell = "bash"
 script = '''
@@ -24,92 +40,76 @@ golangci-lint = "latest"
 gitleaks = "latest"
 pre-commit = "latest"
 
-[tasks."default"]
+[tools."github:leanprover/lean4"]
+version = "4.36.0"
+strip_components = 1
+bin_path = "bin"
+filter_bins = ["lean", "lake"]
+
+[tools."github:leanprover/lean4".platforms]
+macos-x64 = { asset_pattern = "lean-*-darwin.tar.zst" }
+macos-arm64 = { asset_pattern = "lean-*-darwin_aarch64.tar.zst" }
+linux-x64 = { asset_pattern = "lean-*-linux.tar.zst" }
+linux-arm64 = { asset_pattern = "lean-*-linux_aarch64.tar.zst" }
+windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
+
+[tasks."verify:lean"]
+description = "Check a Lean 4 proof (defaults to verification/Smoke.lean)"
+usage = 'arg "[file]" help="Lean proof file" default="verification/Smoke.lean"'
+run = '"$(mise which lean)" -DwarningAsError=true -- "$usage_file"'
+
+[tasks.default]
 description = "Show available tasks"
-run = '''
-mise tasks ls
-'''
+run = "mise tasks ls"
 
-[tasks."build"]
+[tasks.build]
 description = "Build the binary"
-run = '''
-go build -o ign ./cmd/ign
-'''
-
-[tasks."run"]
-description = "Run the application"
-depends = ["build"]
-run = '''
-./ign
-'''
-
-[tasks."test"]
-description = "Run tests"
-run = '''
-go test -v ./...
-'''
-
-[tasks."test-coverage"]
-description = "Run tests with coverage"
-run = '''
-go test -coverprofile=coverage.out ./...
-go tool cover -html=coverage.out -o coverage.html
-'''
-
-[tasks."lint"]
-description = "Run linter"
-run = '''
-golangci-lint run ./...
-'''
-
-[tasks."fmt"]
-description = "Format code"
-run = '''
-go fmt ./...
-'''
-
-[tasks."vet"]
-description = "Run go vet"
-run = '''
-go vet ./...
-'''
-
-[tasks."clean"]
-description = "Clean build artifacts"
-run = '''
-rm -f ign
-rm -f coverage.out coverage.html
-'''
-
-[tasks."tidy"]
-description = "Tidy go modules"
-run = '''
-go mod tidy
-'''
+run = "go build -o ign ./cmd/ign"
 
 [tasks."build:homebrew"]
-description = "Build a standalone Homebrew release archive for the current platform, or pass targets after --"
-run = '''
-scripts/build-homebrew-release.sh "$@"
-'''
+description = "Build Homebrew release archives"
+run = "scripts/build-homebrew-release.sh"
 
 [tasks."homebrew:formula"]
-description = "Render Formula/ign.rb from dist/homebrew checksums (pass the version after --)"
-run = '''
-scripts/render-homebrew-formula.sh "$@"
-'''
+description = "Render the Homebrew formula"
+run = "scripts/render-homebrew-formula.sh"
 
 [tasks."homebrew:tap-formula"]
-description = "Render ign into the sibling tacogips/homebrew-tap repository (pass version after --)"
-run = '''
-set -euo pipefail
-if [ "$#" -eq 0 ]; then
-  echo "usage: mise run homebrew:tap-formula -- <version>" >&2
-  exit 2
-fi
-scripts/render-homebrew-formula.sh "$@" ../homebrew-tap/Formula/ign.rb
+description = "Render the formula into the default sibling tap"
+usage = 'arg "<version>" help="Release version"'
+run = 'scripts/render-homebrew-formula.sh "$usage_version" "../homebrew-tap/Formula/ign.rb"'
 
-'''
+[tasks.run]
+description = "Build and run the application"
+run = "mise run build && ./ign"
+
+[tasks.test]
+description = "Run tests"
+run = "go test -v ./..."
+
+[tasks.test-coverage]
+description = "Run tests with coverage"
+run = "go test -coverprofile=coverage.out ./... && go tool cover -html=coverage.out -o coverage.html"
+
+[tasks.lint]
+description = "Run golangci-lint"
+run = "golangci-lint run ./..."
+
+[tasks.fmt]
+description = "Format code"
+run = "go fmt ./..."
+
+[tasks.vet]
+description = "Run go vet"
+run = "go vet ./..."
+
+[tasks.clean]
+description = "Clean build artifacts"
+run = "rm -f ign coverage.out coverage.html"
+
+[tasks.tidy]
+description = "Tidy Go modules"
+run = "go mod tidy"
 
 [tasks.install-git-hooks]
 description = "Install mise tools and the repository pre-commit hook"
