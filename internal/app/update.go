@@ -56,7 +56,8 @@ type PrepareUpdateResult struct {
 	// IgnVarPath is the path to .ign/ign-var.json.
 	IgnVarPath string
 	// IgnConfig is the existing ign.json configuration.
-	IgnConfig *model.IgnConfig
+	IgnConfig          *model.IgnConfig
+	localSourceChanged bool
 	// PreviousRef is the ref stored before applying an update ref override.
 	PreviousRef string
 	// RequestedRef is the requested ref override.
@@ -185,12 +186,23 @@ func PrepareUpdate(ctx context.Context, opts UpdateOptions) (*PrepareUpdateResul
 	debug.Debug("[app] Fetching template from provider")
 	fetched, err := fetchTrackedTemplate(ctx, trackedTemplateFetchOptions{
 		Source:      templateSource,
+		ProjectDir:  opts.OutputDir,
 		GitHubToken: opts.GitHubToken,
 	})
 	if err != nil {
 		return nil, err
 	}
 	template := fetched.Template
+	localSourceChanged := false
+	if fetched.TemplateRef.Provider == "local" {
+		source, err := projectTemplateSource(opts.OutputDir, templateSource.URL, fetched.TemplateRef, template)
+		if err != nil {
+			return nil, err
+		}
+		source.Ref = ignConfig.Template.Ref
+		localSourceChanged = source != ignConfig.Template
+		ignConfig.Template = source
+	}
 	effectiveRef := fetched.TemplateRef.Ref
 	debug.Debug("[app] Template fetched successfully")
 	debug.DebugValue("[app] Template name", template.Config.Name)
@@ -227,6 +239,7 @@ func PrepareUpdate(ctx context.Context, opts UpdateOptions) (*PrepareUpdateResul
 		IgnConfigPath:        ignConfigPath,
 		IgnVarPath:           ignVarPath,
 		IgnConfig:            ignConfig,
+		localSourceChanged:   localSourceChanged,
 		PreviousRef:          previousRef,
 		RequestedRef:         requestedRef,
 		EffectiveRef:         effectiveRef,
@@ -236,6 +249,19 @@ func PrepareUpdate(ctx context.Context, opts UpdateOptions) (*PrepareUpdateResul
 
 	debug.Debug("[app] PrepareUpdate completed successfully")
 	return result, nil
+}
+
+// MigrateTrackingPaths makes legacy paths portable when no regeneration is needed.
+func MigrateTrackingPaths(prep *PrepareUpdateResult) error {
+	if err := migrateManifest(manifestPathFromConfigPath(prep.IgnConfigPath)); err != nil {
+		return NewCheckoutError("migrate managed file paths", err)
+	}
+	if prep.localSourceChanged {
+		if err := config.SaveIgnConfig(prep.IgnConfigPath, prep.IgnConfig); err != nil {
+			return NewCheckoutError("migrate local template path", err)
+		}
+	}
+	return nil
 }
 
 // findVariableChanges compares existing variables with template variables.
@@ -352,6 +378,9 @@ func CompleteUpdate(ctx context.Context, opts CompleteUpdateOptions) (*UpdateRes
 
 	if shouldCompleteUpdateConfigOnly(prep, opts) {
 		if !opts.DryRun {
+			if err := migrateManifest(manifestPath); err != nil {
+				return nil, NewCheckoutError("migrate managed file paths", err)
+			}
 			if err := saveCompleteUpdateConfigOnlyArtifacts(prep, rawVars); err != nil {
 				return nil, err
 			}
@@ -537,8 +566,13 @@ func saveCompleteUpdateArtifacts(prep *PrepareUpdateResult, rawVars map[string]i
 		return NewCheckoutError("failed to prepare ign-files.json rollback", err)
 	}
 
-	manifestWrite, err := saveManifestFromGenerateResultWithResult(manifestPath, genResult, removedManagedFiles.RemovedCanonicalPaths)
-	bindCheckoutArtifactWrite(rollback, &manifestSnapshot, manifestWrite)
+	// An unresolved transition can retain invalid legacy ownership records.
+	// Leave the original manifest intact only when no tracking changes are needed.
+	if !removedManagedFiles.PreserveInvalidManifest || len(genResult.WrittenFiles) > 0 || len(genResult.CreatedFiles) > 0 || len(removedManagedFiles.RemovedCanonicalPaths) > 0 {
+		var manifestWrite config.AtomicWriteResult
+		manifestWrite, err = saveManifestFromGenerateResultWithResult(manifestPath, genResult, removedManagedFiles.RemovedCanonicalPaths)
+		bindCheckoutArtifactWrite(rollback, &manifestSnapshot, manifestWrite)
+	}
 	if err != nil {
 		debug.Debug("[app] Failed to save ign-files.json: %v", err)
 		rollbackUpdateGeneration(rollback, genResult, transitions)

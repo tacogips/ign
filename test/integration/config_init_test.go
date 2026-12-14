@@ -268,7 +268,7 @@ func TestPrepareCheckout_SkipConfigSetup(t *testing.T) {
 		t.Fatalf("config directory exists after SkipConfigSetup, stat error: %v", err)
 	}
 
-	if err := app.PrepareCheckoutConfigDir(false); err != nil {
+	if err := app.PrepareCheckoutConfigDir(".", false); err != nil {
 		t.Fatalf("PrepareCheckoutConfigDir failed: %v", err)
 	}
 	if _, err := os.Stat(configDir); err != nil {

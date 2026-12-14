@@ -14,7 +14,6 @@ import (
 	"github.com/tacogips/ign/internal/debug"
 	"github.com/tacogips/ign/internal/template/generator"
 	"github.com/tacogips/ign/internal/template/model"
-	"github.com/tacogips/ign/internal/template/provider"
 )
 
 // RewindOptions contains options for removing files previously created by ign.
@@ -48,7 +47,8 @@ func Rewind(ctx context.Context, opts RewindOptions) (*RewindResult, error) {
 		return nil, NewValidationError("invalid output directory", err)
 	}
 
-	if _, err := os.Stat(model.IgnConfigDir); os.IsNotExist(err) {
+	configDir := filepath.Join(opts.OutputDir, model.IgnConfigDir)
+	if _, err := os.Stat(configDir); os.IsNotExist(err) {
 		return nil, NewValidationError(
 			"rewind requires prior checkout: .ign directory not found.\n"+
 				"Run 'ign checkout <template-url>' first.",
@@ -125,7 +125,7 @@ func Rewind(ctx context.Context, opts RewindOptions) (*RewindResult, error) {
 		)
 	}
 
-	if err := os.RemoveAll(model.IgnConfigDir); err != nil {
+	if err := os.RemoveAll(configDir); err != nil {
 		return result, NewCheckoutError("failed to remove .ign directory", err)
 	}
 
@@ -134,7 +134,7 @@ func Rewind(ctx context.Context, opts RewindOptions) (*RewindResult, error) {
 }
 
 func loadManagedFilesForRewind(ctx context.Context, opts RewindOptions) ([]string, []string, error) {
-	manifest, err := config.LoadIgnManifest(manifestPath())
+	manifest, err := config.LoadIgnManifest(filepath.Join(opts.OutputDir, model.IgnConfigDir, model.IgnManifestFile))
 	if err == nil {
 		return dedupePaths(manifest.Files), nil, nil
 	}
@@ -148,8 +148,9 @@ func loadManagedFilesForRewind(ctx context.Context, opts RewindOptions) ([]strin
 }
 
 func buildManagedFilesFromCurrentTemplate(ctx context.Context, opts RewindOptions) ([]string, []string, error) {
-	ignConfigPath := filepath.Join(model.IgnConfigDir, model.IgnProjectConfigFile)
-	ignVarPath := filepath.Join(model.IgnConfigDir, model.IgnVarFile)
+	configDir := filepath.Join(opts.OutputDir, model.IgnConfigDir)
+	ignConfigPath := filepath.Join(configDir, model.IgnProjectConfigFile)
+	ignVarPath := filepath.Join(configDir, model.IgnVarFile)
 
 	ignConfig, err := config.LoadIgnConfig(ignConfigPath)
 	if err != nil {
@@ -161,29 +162,17 @@ func buildManagedFilesFromCurrentTemplate(ctx context.Context, opts RewindOption
 		return nil, nil, NewCheckoutError("failed to load .ign/ign-var.json: run 'ign checkout <template-url>' first", err)
 	}
 
-	normalizedURL := NormalizeTemplateURL(ignConfig.Template.URL)
-	prov, err := provider.NewProviderWithToken(normalizedURL, opts.GitHubToken)
+	fetched, err := fetchTrackedTemplate(ctx, trackedTemplateFetchOptions{
+		Source:      ignConfig.Template,
+		ProjectDir:  opts.OutputDir,
+		GitHubToken: opts.GitHubToken,
+	})
 	if err != nil {
-		return nil, nil, NewCheckoutError("failed to create provider", err)
+		return nil, nil, err
 	}
+	template := fetched.Template
 
-	templateRef, err := prov.Resolve(normalizedURL)
-	if err != nil {
-		return nil, nil, NewCheckoutError("failed to resolve template URL", err)
-	}
-	if ignConfig.Template.Ref != "" {
-		templateRef.Ref = ignConfig.Template.Ref
-	}
-	if ignConfig.Template.Path != "" {
-		templateRef.Path = ignConfig.Template.Path
-	}
-
-	template, err := prov.Fetch(ctx, templateRef)
-	if err != nil {
-		return nil, nil, NewTemplateFetchError("failed to fetch template", err)
-	}
-
-	_, vars, err := prepareVariablesForGeneration(template.Config.Variables, ignVar.Variables, model.IgnConfigDir, opts.OutputDir)
+	_, vars, err := prepareVariablesForGeneration(template.Config.Variables, ignVar.Variables, configDir, opts.OutputDir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -271,15 +260,11 @@ func validateManagedPath(path string, outputDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to compare managed path %s against output directory %s: %w", clean, outputDir, err)
 	}
-	if outputRel == ".." || strings.HasPrefix(outputRel, ".."+string(filepath.Separator)) {
+	if outputRel == "." || outputRel == ".." || strings.HasPrefix(outputRel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("managed path %s is outside output directory %s; refusing to remove", clean, filepath.Clean(outputDir))
 	}
 
-	absIgnDir, err := filepath.Abs(model.IgnConfigDir)
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve %s directory: %w", model.IgnConfigDir, err)
-	}
-
+	absIgnDir := filepath.Join(absOutputDir, model.IgnConfigDir)
 	ignRel, err := filepath.Rel(absIgnDir, absPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to compare managed path %s against %s: %w", clean, model.IgnConfigDir, err)

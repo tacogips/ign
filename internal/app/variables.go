@@ -106,7 +106,7 @@ func prepareCompleteCheckoutInputs(opts CompleteCheckoutOptions) (map[string]int
 	}
 
 	prep := opts.PrepareResult
-	rawVars, vars, err := prepareVariablesForGeneration(prep.IgnJson.Variables, opts.Variables, model.IgnConfigDir, opts.OutputDir)
+	rawVars, vars, err := prepareVariablesForGeneration(prep.IgnJson.Variables, opts.Variables, filepath.Join(opts.OutputDir, model.IgnConfigDir), opts.OutputDir)
 	if err != nil {
 		return nil, nil, err
 	}

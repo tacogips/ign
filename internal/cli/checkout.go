@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"github.com/tacogips/ign/internal/app"
@@ -73,7 +74,7 @@ func runCheckout(cmd *cobra.Command, args []string) error {
 		outputPath = args[1]
 	}
 
-	configDir := model.IgnConfigDir
+	configDir := filepath.Join(outputPath, model.IgnConfigDir)
 	configExists := false
 
 	// Check if .ign already exists
@@ -139,7 +140,7 @@ func runCheckout(cmd *cobra.Command, args []string) error {
 	if checkoutDryRun {
 		printInfo("[DRY RUN] Would generate project from template")
 	} else {
-		if err := app.PrepareCheckoutConfigDir(configExists); err != nil {
+		if err := app.PrepareCheckoutConfigDir(outputPath, configExists); err != nil {
 			return err
 		}
 		printInfo("Generating project from template...")

@@ -100,7 +100,7 @@ func runSwitch(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := app.PrepareCheckoutConfigDir(false); err != nil {
+	if err := app.PrepareCheckoutConfigDir(outputPath, false); err != nil {
 		return err
 	}
 

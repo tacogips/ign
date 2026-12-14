@@ -123,7 +123,20 @@ error instead of prompting; pass all required values with repeatable
 | File exists | Skip (do not overwrite) |
 | File exists + `--force` | Overwrite |
 
-After a successful checkout, ign stores the created file list in `.ign/ign-files.json`.
+After a successful checkout, ign stores the created file list in
+`<output-path>/.ign/ign-files.json`. Each entry is relative to the project root.
+You can move the project and run `ign rewind` from its new location.
+
+For a local template, ign saves its location relative to the project in
+`.ign/ign.json`. For example, checking out `./templates/basic` into `./demo`
+stores `../templates/basic`. Move both directories together to keep that
+reference valid for future updates.
+
+Before moving an older project, run `ign update` in its original location.
+It converts absolute managed paths inside the project and the local template
+reference even when the template hash matches. If you already moved the
+project, verify the old root before removing its prefix from manifest entries
+and update the local template reference if necessary.
 
 ### `ign vars`
 

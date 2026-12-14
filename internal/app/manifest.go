@@ -1,9 +1,10 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 
 	"github.com/tacogips/ign/internal/config"
@@ -24,8 +25,8 @@ func manifestPathFromConfigPath(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), model.IgnManifestFile)
 }
 
-func backupManifestIfExists() error {
-	path := manifestPath()
+func backupManifestIfExists(configDir string) error {
+	path := filepath.Join(configDir, model.IgnManifestFile)
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -33,23 +34,13 @@ func backupManifestIfExists() error {
 		return err
 	}
 
-	backupNum, err := findNextBackupNumber(model.IgnConfigDir, model.IgnManifestFile)
+	backupNum, err := findNextBackupNumber(configDir, model.IgnManifestFile)
 	if err != nil {
 		return err
 	}
 
-	backupPath := filepath.Join(model.IgnConfigDir, model.IgnManifestFile+".bk"+strconv.Itoa(backupNum))
+	backupPath := filepath.Join(configDir, model.IgnManifestFile+".bk"+strconv.Itoa(backupNum))
 	return os.Rename(path, backupPath)
-}
-
-func saveManifestFromGenerateResult(path string, result *generator.GenerateResult) error {
-	_, err := saveManifestFromGenerateResultWithResult(path, result, nil)
-	return err
-}
-
-func saveManifestFromGenerateResultExcluding(path string, result *generator.GenerateResult, excludedCanonicalPaths map[string]struct{}) error {
-	_, err := saveManifestFromGenerateResultWithResult(path, result, excludedCanonicalPaths)
-	return err
 }
 
 func saveManifestFromGenerateResultWithResult(path string, result *generator.GenerateResult, excludedCanonicalPaths map[string]struct{}) (config.AtomicWriteResult, error) {
@@ -62,52 +53,68 @@ func saveManifestFromGenerateResultWithResult(path string, result *generator.Gen
 		return config.AtomicWriteResult{}, err
 	}
 
-	files := make([]string, 0, len(manifest.Files)+len(result.WrittenFiles)+len(result.CreatedFiles))
-	seen := make(map[string]struct{}, len(manifest.Files))
-	for _, manifestFile := range manifest.Files {
-		if isExcludedManifestPath(manifestFile, excludedCanonicalPaths) {
-			continue
+	files := make([]string, 0, len(manifest.Files)+len(result.WrittenFiles))
+	for _, file := range manifest.Files {
+		if _, excluded := excludedCanonicalPaths[filepath.Clean(file)]; !excluded {
+			files = append(files, file)
 		}
-		clean := filepath.Clean(manifestFile)
-		if clean == "" || clean == "." {
-			continue
-		}
-		seen[clean] = struct{}{}
-		files = append(files, clean)
 	}
 
-	writtenPaths := result.WrittenFiles
-	if len(writtenPaths) == 0 {
-		writtenPaths = result.CreatedFiles
+	written := result.WrittenFiles
+	if len(written) == 0 {
+		written = result.CreatedFiles
 	}
-
-	for _, path := range writtenPaths {
-		clean := filepath.Clean(path)
-		if clean == "" || clean == "." {
-			continue
-		}
-		if _, exists := seen[clean]; exists {
-			continue
-		}
-		files = append(files, clean)
-		seen[clean] = struct{}{}
-	}
-
-	manifest.Files = files
-	sort.Strings(manifest.Files)
-	return saveIgnManifestWithResult(path, manifest)
+	return saveProjectManifest(path, append(files, written...))
 }
 
-func isExcludedManifestPath(path string, excludedCanonicalPaths map[string]struct{}) bool {
-	if len(excludedCanonicalPaths) == 0 {
-		return false
-	}
-	canonical, err := canonicalManagedPathForComparison(path)
+// migrateManifest also handles updates that skip generation because the hash matches.
+func migrateManifest(path string) error {
+	manifest, err := config.LoadStoredIgnManifest(path)
 	if err != nil {
-		return false
+		if cfgErr, ok := err.(*config.ConfigError); ok && cfgErr.Type == config.ConfigNotFound {
+			return nil
+		}
+		return err
 	}
-	_, ok := excludedCanonicalPaths[canonical]
-	return ok
+	root := filepath.Dir(filepath.Dir(path))
+	changed := false
+	for i, file := range manifest.Files {
+		if filepath.IsAbs(file) {
+			changed = true
+		} else {
+			manifest.Files[i] = filepath.Join(root, file)
+		}
+	}
+	if !changed {
+		return nil
+	}
+	_, err = saveProjectManifest(path, manifest.Files)
+	return err
+}
+
+func saveProjectManifest(path string, paths []string) (config.AtomicWriteResult, error) {
+	root, err := filepath.Abs(filepath.Dir(filepath.Dir(path)))
+	if err != nil {
+		return config.AtomicWriteResult{}, fmt.Errorf("resolve manifest root: %w", err)
+	}
+	files := make([]string, 0, len(paths))
+	for _, file := range paths {
+		if filepath.Clean(file) == "." {
+			continue
+		}
+		absolute, err := validateManagedPath(config.ProjectAliasPath(root, file), root)
+		if err != nil {
+			return config.AtomicWriteResult{}, fmt.Errorf("cannot store managed path: %w", err)
+		}
+		relative, err := filepath.Rel(root, absolute)
+		if err != nil {
+			return config.AtomicWriteResult{}, fmt.Errorf("relativize managed path: %w", err)
+		}
+		files = append(files, filepath.ToSlash(relative))
+	}
+	slices.Sort(files)
+	files = slices.Compact(files)
+	return saveIgnManifestWithResult(path, &model.IgnManifest{Files: files})
 }
 
 func loadManifestOrEmpty(path string) (*model.IgnManifest, error) {

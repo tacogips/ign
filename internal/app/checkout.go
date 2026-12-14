@@ -209,7 +209,7 @@ func PrepareCheckout(ctx context.Context, opts PrepareCheckoutOptions) (*Prepare
 	}
 
 	if !opts.SkipConfigSetup {
-		if err := PrepareCheckoutConfigDir(opts.ConfigExists); err != nil {
+		if err := PrepareCheckoutConfigDir(".", opts.ConfigExists); err != nil {
 			return nil, err
 		}
 	}
@@ -224,8 +224,8 @@ func PrepareCheckout(ctx context.Context, opts PrepareCheckoutOptions) (*Prepare
 }
 
 // PrepareCheckoutConfigDir creates or backs up .ign before writing checkout/init files.
-func PrepareCheckoutConfigDir(configExists bool) error {
-	configDir := model.IgnConfigDir
+func PrepareCheckoutConfigDir(outputDir string, configExists bool) error {
+	configDir := filepath.Join(outputDir, model.IgnConfigDir)
 
 	if configExists {
 		// Directory exists and Force is true (checked in CLI layer)
@@ -263,7 +263,7 @@ func PrepareCheckoutConfigDir(configExists bool) error {
 			debug.Debug("[app] Existing ign-var.json backed up successfully")
 		}
 
-		if err := backupManifestIfExists(); err != nil {
+		if err := backupManifestIfExists(configDir); err != nil {
 			debug.Debug("[app] Failed to backup existing ign-files.json: %v", err)
 			return NewCheckoutError("failed to backup existing ign-files.json", err)
 		}
@@ -284,7 +284,7 @@ func PrepareCheckoutConfigDir(configExists bool) error {
 
 // CompleteCheckout completes checkout by saving configuration and generating files.
 func CompleteCheckout(ctx context.Context, opts CompleteCheckoutOptions) (*CheckoutResult, error) {
-	configDir := model.IgnConfigDir
+	configDir := filepath.Join(opts.OutputDir, model.IgnConfigDir)
 	ignVarPath := filepath.Join(configDir, model.IgnVarFile)
 
 	debug.DebugSection("[app] CompleteCheckout workflow start")
@@ -402,13 +402,14 @@ func saveCompleteCheckoutArtifacts(configDir string, prep *PrepareCheckoutResult
 	}
 
 	debug.Debug("[app] Creating ign.json")
+	source, err := projectTemplateSource(filepath.Dir(configDir), prep.NormalizedURL, prep.TemplateRef, prep.Template)
+	if err != nil {
+		rollback.rollback(genResult)
+		return err
+	}
 	ignConfig := &model.IgnConfig{
-		Template: model.TemplateSource{
-			URL:  prep.NormalizedURL,
-			Path: prep.TemplateRef.Path,
-			Ref:  prep.TemplateRef.Ref,
-		},
-		Hash: templateHash,
+		Template: source,
+		Hash:     templateHash,
 		Metadata: &model.FileMetadata{
 			GeneratedAt:     time.Now(),
 			GeneratedBy:     "ign checkout",
@@ -773,47 +774,21 @@ func Checkout(ctx context.Context, opts CheckoutOptions) (*CheckoutResult, error
 	debug.DebugValue("[app] Template Ref", templateSource.Ref)
 	debug.DebugValue("[app] Template Path", templateSource.Path)
 
-	// Convert variables map to parser.Variables and resolve @file: references
-	debug.Debug("[app] Loading variables")
-
-	// Create provider from template URL
-	normalizedURL := NormalizeTemplateURL(templateSource.URL)
-	debug.DebugValue("[app] Normalized template URL", normalizedURL)
-	debug.Debug("[app] Creating template provider")
-	prov, err := provider.NewProviderWithToken(normalizedURL, opts.GitHubToken)
+	fetched, err := fetchTrackedTemplate(ctx, trackedTemplateFetchOptions{
+		Source:      templateSource,
+		ProjectDir:  filepath.Dir(configDir),
+		GitHubToken: opts.GitHubToken,
+	})
 	if err != nil {
-		debug.Debug("[app] Failed to create provider: %v", err)
-		return nil, NewCheckoutError("failed to create provider", err)
+		return nil, err
 	}
-	debug.Debug("[app] Template provider created successfully")
-
-	// Resolve template reference
-	debug.Debug("[app] Resolving template URL")
-	templateRef, err := prov.Resolve(normalizedURL)
-	if err != nil {
-		debug.Debug("[app] Failed to resolve template URL: %v", err)
-		return nil, NewCheckoutError("failed to resolve template URL", err)
+	template := fetched.Template
+	if fetched.TemplateRef.Provider == "local" {
+		templateSource, err = projectTemplateSource(filepath.Dir(configDir), templateSource.URL, fetched.TemplateRef, template)
+		if err != nil {
+			return nil, err
+		}
 	}
-	debug.Debug("[app] Template URL resolved successfully")
-
-	// Use ref from configuration if available
-	if templateSource.Ref != "" {
-		templateRef.Ref = templateSource.Ref
-	}
-
-	// Use path from configuration if available
-	if templateSource.Path != "" {
-		templateRef.Path = templateSource.Path
-	}
-
-	// Fetch template
-	debug.Debug("[app] Fetching template from provider")
-	template, err := prov.Fetch(ctx, templateRef)
-	if err != nil {
-		debug.Debug("[app] Failed to fetch template: %v", err)
-		return nil, NewTemplateFetchError("failed to fetch template", err)
-	}
-	debug.Debug("[app] Template fetched successfully")
 
 	_, vars, err := prepareVariablesForGeneration(template.Config.Variables, variables, configDir, opts.OutputDir)
 	if err != nil {
@@ -909,6 +884,7 @@ func Checkout(ctx context.Context, opts CheckoutOptions) (*CheckoutResult, error
 		} else {
 			// Update hash in ign.json only after generation and manifest save succeed.
 			existingConfig.Hash = templateHash
+			existingConfig.Template = templateSource
 			debug.Debug("[app] Updating template hash in ign.json")
 			configWrite, err := saveIgnConfigWithResult(ignConfigPath, existingConfig)
 			bindCheckoutArtifactWrite(rollback, &ignConfigSnapshot, configWrite)

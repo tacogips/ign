@@ -48,7 +48,7 @@ func TestRewind_RemovesManagedFilesAndPreservesUserFiles(t *testing.T) {
 		t.Fatalf("CompleteCheckout failed: %v", err)
 	}
 
-	manifestPath := filepath.Join(tempDir, ".ign", model.IgnManifestFile)
+	manifestPath := filepath.Join(outputDir, ".ign", model.IgnManifestFile)
 	manifestData, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatalf("failed to read ign-files.json: %v", err)
@@ -62,6 +62,16 @@ func TestRewind_RemovesManagedFilesAndPreservesUserFiles(t *testing.T) {
 		t.Fatal("ign-files.json should record created files")
 	}
 
+	for _, path := range manifest.Files {
+		if !filepath.IsLocal(path) {
+			t.Fatalf("managed file is not project-relative: %q", path)
+		}
+	}
+	moved := filepath.Join(tempDir, "moved")
+	if err := os.Rename(outputDir, moved); err != nil {
+		t.Fatal(err)
+	}
+	outputDir = moved
 	userFile := filepath.Join(outputDir, "notes.txt")
 	if err := os.WriteFile(userFile, []byte("keep me"), 0644); err != nil {
 		t.Fatalf("failed to create user file: %v", err)
@@ -78,7 +88,7 @@ func TestRewind_RemovesManagedFilesAndPreservesUserFiles(t *testing.T) {
 	}
 
 	for _, path := range manifest.Files {
-		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		if _, err := os.Lstat(filepath.Join(outputDir, path)); !os.IsNotExist(err) {
 			t.Fatalf("managed file still exists after rewind: %s", path)
 		}
 	}
@@ -87,7 +97,7 @@ func TestRewind_RemovesManagedFilesAndPreservesUserFiles(t *testing.T) {
 		t.Fatalf("user file should be preserved: %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(tempDir, ".ign")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(outputDir, ".ign")); !os.IsNotExist(err) {
 		t.Fatal(".ign should be removed by rewind")
 	}
 }
@@ -138,14 +148,14 @@ func TestRewind_RemovesFilesOverwrittenDuringCheckout(t *testing.T) {
 		t.Fatalf("CompleteCheckout failed: %v", err)
 	}
 
-	manifest, err := config.LoadIgnManifest(filepath.Join(tempDir, ".ign", model.IgnManifestFile))
+	manifest, err := config.LoadStoredIgnManifest(filepath.Join(outputDir, ".ign", model.IgnManifestFile))
 	if err != nil {
 		t.Fatalf("failed to load ign-files.json: %v", err)
 	}
 
 	foundOverwrittenFile := false
 	for _, path := range manifest.Files {
-		if path == overwrittenFile {
+		if path == filepath.Base(overwrittenFile) {
 			foundOverwrittenFile = true
 			break
 		}

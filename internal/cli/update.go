@@ -125,6 +125,11 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 	// Decide whether to regenerate files.
 	// By default, unchanged template exits early. --overwrite or --force bypasses this.
 	if !shouldCompleteUpdate(prepResult, updateForce, shouldOverwrite) {
+		if !updateDryRun {
+			if err := app.MigrateTrackingPaths(prepResult); err != nil {
+				return err
+			}
+		}
 		printSuccess("Template is up to date (no changes detected)")
 		return nil
 	}

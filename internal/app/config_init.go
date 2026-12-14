@@ -110,13 +110,13 @@ func CompleteInit(ctx context.Context, opts CompleteInitOptions) error {
 	// Save ign.json (template source and hash)
 	ignConfigPath := filepath.Join(configDir, model.IgnProjectConfigFile)
 	debug.Debug("[app] Creating ign.json")
+	source, err := projectTemplateSource(".", prepResult.NormalizedURL, prepResult.TemplateRef, prepResult.Template)
+	if err != nil {
+		return err
+	}
 	ignConfig := &model.IgnConfig{
-		Template: model.TemplateSource{
-			URL:  prepResult.NormalizedURL,
-			Path: prepResult.TemplateRef.Path,
-			Ref:  prepResult.TemplateRef.Ref,
-		},
-		Hash: templateHash,
+		Template: source,
+		Hash:     templateHash,
 		Metadata: &model.FileMetadata{
 			GeneratedAt:     time.Now(),
 			GeneratedBy:     generatedBy,

@@ -25,9 +25,10 @@ type cleanupRemovedManagedFilesOptions struct {
 }
 
 type cleanupRemovedManagedFilesResult struct {
-	FilesDeleted          int
-	DeletedFiles          []string
-	RemovedCanonicalPaths map[string]struct{}
+	FilesDeleted            int
+	DeletedFiles            []string
+	RemovedCanonicalPaths   map[string]struct{}
+	PreserveInvalidManifest bool
 }
 
 func cleanupRemovedManagedFilesForUpdate(ctx context.Context, opts cleanupRemovedManagedFilesOptions) (*cleanupRemovedManagedFilesResult, error) {
@@ -69,6 +70,7 @@ func cleanupRemovedManagedFilesForUpdate(ctx context.Context, opts cleanupRemove
 				// A transition with incomplete manifest ownership must preserve the
 				// existing tree. Leave invalid manifest records untouched rather
 				// than turning that safety decision into an update failure.
+				result.PreserveInvalidManifest = true
 				continue
 			}
 			cleanupErrors = append(cleanupErrors, err)

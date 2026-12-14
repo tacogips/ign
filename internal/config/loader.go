@@ -108,8 +108,55 @@ func LoadIgnVarJson(path string) (*model.IgnVarJson, error) {
 	return &ignVar, nil
 }
 
-// LoadIgnManifest loads ign-files.json from the specified path.
+// LoadIgnManifest resolves stored paths against the project containing .ign.
 func LoadIgnManifest(path string) (*model.IgnManifest, error) {
+	manifest, err := LoadStoredIgnManifest(path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.Abs(filepath.Dir(filepath.Dir(path)))
+	if err != nil {
+		return nil, fmt.Errorf("resolve manifest root: %w", err)
+	}
+	for i, file := range manifest.Files {
+		if filepath.IsAbs(file) {
+			manifest.Files[i] = ProjectAliasPath(root, file)
+		} else if file != "" {
+			manifest.Files[i] = filepath.Join(root, filepath.FromSlash(file))
+		}
+	}
+	return manifest, nil
+}
+
+// ProjectAliasPath handles a project opened via a directory alias, such as
+// the system temporary directory on macOS. Match only the project directory
+// itself so a generated symlink leaf is never dereferenced.
+func ProjectAliasPath(root, file string) string {
+	if !filepath.IsAbs(file) {
+		return file
+	}
+	if rel, err := filepath.Rel(root, file); err == nil && filepath.IsLocal(rel) {
+		return file
+	}
+	project, err := os.Stat(root)
+	if err != nil {
+		return file
+	}
+	for dir := filepath.Dir(file); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		info, err := os.Stat(dir)
+		if err != nil || !os.SameFile(project, info) {
+			continue
+		}
+		rel, err := filepath.Rel(dir, file)
+		if err == nil && filepath.IsLocal(rel) {
+			return filepath.Join(root, rel)
+		}
+	}
+	return file
+}
+
+// LoadStoredIgnManifest reads the original entries for storage format migration.
+func LoadStoredIgnManifest(path string) (*model.IgnManifest, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {

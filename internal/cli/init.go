@@ -82,7 +82,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := app.PrepareCheckoutConfigDir(configExists); err != nil {
+	if err := app.PrepareCheckoutConfigDir(".", configExists); err != nil {
 		return err
 	}
 

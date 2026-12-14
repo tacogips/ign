@@ -76,7 +76,7 @@ func TestCompleteCheckoutManifestRollbackRetainsPrivateArchive(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 
-	manifestPath := filepath.Join(model.IgnConfigDir, model.IgnManifestFile)
+	manifestPath := filepath.Join("output", model.IgnConfigDir, model.IgnManifestFile)
 	if err := os.MkdirAll(manifestPath, 0755); err != nil {
 		t.Fatalf("create manifest failure fixture: %v", err)
 	}
